@@ -1,0 +1,86 @@
+{% extends 'base.html' %}
+{% block title %}Ask Infera · Infera{% endblock %}
+{% block breadcrumb %}Ask Infera{% endblock %}
+{% block content %}
+<section class="chat-layout" id="chatApp"
+	data-conversations-url="{{ url_for('chat.api_list_conversations') }}"
+	data-create-url="{{ url_for('chat.api_create_conversation') }}"
+	data-current-id="{{ conversation.id if conversation else '' }}">
+	<aside class="chat-history">
+		<div class="chat-history-head">
+			<div><div class="panel-kicker">YOUR THREADS</div><h2>Conversations</h2></div>
+			<button class="icon-button" id="newConversation" type="button" aria-label="New conversation" title="New conversation"><i class="bi bi-plus-lg"></i></button>
+		</div>
+		<div class="conversation-list" id="conversationList" aria-label="Conversation history">
+			{% for item in conversations %}
+			<button class="conversation-item {{ 'selected' if conversation and item.id == conversation.id }}" type="button" data-conversation-id="{{ item.id }}">
+				<i class="bi bi-chat-left-text"></i><span>{{ item.title }}</span><small>{{ item.updated_at.strftime('%b %d') }}</small>
+			</button>
+			{% endfor %}
+		</div>
+		<div class="chat-space-picker">
+			<label for="chatSpace">Knowledge space</label>
+			<div>
+				<select id="chatSpace" class="form-select" {% if not spaces %}disabled{% endif %}>
+					<option value="">Choose a space</option>
+					{% for space in spaces %}<option value="{{ space.id }}" {{ 'selected' if conversation and conversation.knowledge_space_id == space.id }}>{{ space.name }}</option>{% endfor %}
+				</select>
+				<button class="icon-button" id="startConversation" type="button" aria-label="Start conversation" title="Start conversation" {% if not spaces %}disabled{% endif %}><i class="bi bi-arrow-up-right"></i></button>
+			</div>
+			{% if not spaces %}<p class="chat-space-empty">Create a knowledge space and add documents before starting a chat.</p>{% endif %}
+		</div>
+	</aside>
+	<section class="chat-main">
+		<header class="chat-header">
+			<div>
+				<div class="panel-kicker">GROUNDED IN YOUR DOCUMENTS</div>
+				<h1 id="chatTitle">{{ conversation.title if conversation else 'Ask your documents' }}</h1>
+				<p id="chatSpaceName">{% if conversation and conversation.knowledge_space %}<i class="bi bi-collection"></i> {{ conversation.knowledge_space.name }}{% else %}Choose a knowledge space to get started.{% endif %}</p>
+			</div>
+			<div class="chat-header-actions">
+				<button class="icon-button" id="renameConversation" type="button" title="Rename conversation" aria-label="Rename conversation" {% if not conversation %}hidden{% endif %}><i class="bi bi-pencil"></i></button>
+				<button class="icon-button icon-danger" id="deleteConversation" type="button" title="Delete conversation" aria-label="Delete conversation" {% if not conversation %}hidden{% endif %}><i class="bi bi-trash3"></i></button>
+			</div>
+		</header>
+		<div class="chat-error" id="chatError" role="alert" hidden></div>
+		<div class="chat-transcript" id="chatTranscript" aria-live="polite" aria-relevant="additions text">
+			{% if message_views %}
+				{% for message, sources, segments, created_at in message_views %}
+				<article class="chat-message message-{{ message.role }}" data-message-id="{{ message.id }}">
+					<span class="message-avatar">{{ 'You' if message.role == 'user' else 'in' }}</span>
+					<div class="message-body">
+						<div class="message-meta">{{ 'YOU' if message.role == 'user' else 'INFERA' }} <time datetime="{{ created_at }}" data-local-time>{{ message.created_at.strftime('%H:%M') }}</time></div>
+						<p>{% for segment in segments %}{% if segment.url %}<a class="inline-citation" href="{{ segment.url }}">{{ segment.text }}</a>{% else %}{{ segment.text }}{% endif %}{% endfor %}</p>
+						{% if sources %}<div class="source-list"><div class="source-heading"><i class="bi bi-link-45deg"></i> SOURCES</div>
+							{% for source in sources %}<a class="source-card" href="{{ source.url or '#' }}"><span class="source-card-title"><i class="bi bi-file-earmark-text"></i>{{ source.document_name }}{% if source.page_number %}, page {{ source.page_number }}{% elif source.sheet_name or source.source_ref %}, {{ source.sheet_name or source.source_ref }}{% endif %}</span><span class="source-card-excerpt">{{ source.excerpt }}</span>{% if source.relevance_score is defined %}<span class="source-card-score">Relevance {{ (source.relevance_score * 100)|round|int }}%</span>{% endif %}</a>{% endfor %}
+						</div>{% endif %}
+					</div>
+				</article>
+				{% endfor %}
+			{% else %}
+			<div class="chat-welcome" id="chatWelcome">
+				<span class="welcome-mark"><i class="bi bi-stars"></i></span>
+				<div class="panel-kicker">A GOOD PLACE TO BEGIN</div>
+				<h2>What would you like to understand?</h2>
+				<p>Answers are drawn from documents in your selected space, with source excerpts attached.</p>
+				<div class="suggestion-row">
+					<button type="button" data-suggestion="Summarize the key ideas">Summarize the key ideas</button>
+					<button type="button" data-suggestion="Compare these documents">Compare these documents</button>
+					<button type="button" data-suggestion="Find a specific detail">Find a specific detail</button>
+				</div>
+			</div>
+			{% endif %}
+		</div>
+		<form class="chat-composer" id="chatComposer">
+			<label class="visually-hidden" for="questionInput">Ask a question</label>
+			<textarea id="questionInput" name="question" rows="2" maxlength="{{ config.MAX_CHAT_QUESTION_LENGTH }}" placeholder="Ask a question about this space..." {% if not spaces %}disabled{% endif %}></textarea>
+			<div class="composer-footer">
+				<span><i class="bi bi-shield-check"></i> Answers cite only retrieved sources</span>
+				<span id="chatStatus" role="status" aria-live="polite"></span>
+				<button class="button-dark" id="sendQuestion" type="submit" {% if not spaces %}disabled{% endif %}>Ask <i class="bi bi-arrow-up"></i></button>
+			</div>
+		</form>
+	</section>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/chat.js', v='phase3-chat-recovery-1') }}"></script>{% endblock %}

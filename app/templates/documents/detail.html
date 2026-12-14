@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}{{ document.original_name }} · Infera{% endblock %}
+{% block breadcrumb %}<a href="{{ url_for('documents.index') }}">Documents</a> <span>/</span> {{ document.original_name }}{% endblock %}
+{% block content %}
+<section class="page-heading detail-heading">
+	<div>
+		<a class="back-link" href="{{ url_for('documents.index') }}"><i class="bi bi-arrow-left"></i> All documents</a>
+		<h1>{{ document.original_name }}</h1>
+		<p>Added {{ document.created_at.strftime('%B %d, %Y') }} · {{ (document.size_bytes / 1048576)|round(2) }} MB</p>
+	</div>
+	<div class="detail-actions">
+		<form method="post" action="{{ url_for('documents.reprocess', document_id=document.id) }}">
+			<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+			<button class="button-outline" type="submit"><i class="bi bi-arrow-repeat"></i> Reprocess</button>
+		</form>
+		<form method="post" action="{{ url_for('documents.delete', document_id=document.id) }}" data-confirm="Delete this document and its search index?">
+			<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+			<button class="button-outline button-delete" type="submit"><i class="bi bi-trash3"></i> Delete</button>
+		</form>
+	</div>
+</section>
+<section class="detail-stats"><div><span>PROCESSING STATUS</span><strong class="status-pill status-{{ document.status }}">{{ document.status }}</strong></div><div><span>FILE TYPE</span><strong>{{ document.extension|upper }}</strong></div><div><span>INDEXED CHUNKS</span><strong>{{ document.chunks|length }}</strong></div></section>
+{% if document.error_message %}<div class="inline-alert"><i class="bi bi-exclamation-circle"></i><span>{{ document.error_message }}</span></div>{% endif %}
+<section class="panel extracted-panel"><div class="panel-heading"><div><div class="panel-kicker">EXTRACTED TEXT</div><h2>Document preview</h2></div></div>{% if document.extracted_text %}<pre class="extracted-text">{{ document.extracted_text }}</pre>{% else %}<div class="empty-state compact-empty"><span class="empty-icon"><i class="bi bi-hourglass-split"></i></span><h3>No text preview available</h3><p>The document may still be processing or could not be read.</p></div>{% endif %}</section>
+{% if document.chunks %}<section class="panel document-chunks"><div class="panel-heading"><div><div class="panel-kicker">INDEXED SOURCES</div><h2>Source passages</h2></div></div>{% for chunk in document.chunks|sort(attribute='chunk_index') %}<article class="document-chunk" id="chunk-{{ chunk.id }}"><div class="document-chunk-meta">CHUNK {{ chunk.chunk_index + 1 }}{% if chunk.page_number %} · PAGE {{ chunk.page_number }}{% endif %}{% if chunk.source_ref %} · {{ chunk.source_ref }}{% endif %}</div><p>{{ chunk.content }}</p></article>{% endfor %}</section>{% endif %}
+{% endblock %}

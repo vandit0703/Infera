@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}Documents · Infera{% endblock %}
+{% block breadcrumb %}Documents{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow"><span class="eyebrow-mark"></span> YOUR LIBRARY</div><h1>Documents</h1><p>One searchable home for the files that matter.</p></div><a href="#upload" class="button-dark"><i class="bi bi-plus-lg"></i> Add documents</a></section>
+<section class="upload-panel" id="upload">
+	<form action="{{ url_for('documents.index') }}" method="post" enctype="multipart/form-data" data-upload-form>
+		<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+		<div class="upload-symbol"><i class="bi bi-cloud-arrow-up"></i></div>
+		<div class="upload-copy">
+			<h2>Drop documents here</h2>
+			<p>PDF, DOCX, TXT, CSV, XLSX or image · up to 25 MB per file, 100 MB per upload</p>
+		</div>
+		<label class="button-outline upload-select" for="fileInput">Browse files</label>
+		<input id="fileInput" class="visually-hidden" type="file" name="files" multiple accept=".pdf,.docx,.txt,.csv,.xlsx,.png,.jpg,.jpeg,.tif,.tiff,.webp">
+		<div class="upload-selected" id="uploadSelected" aria-live="polite"></div>
+		<span class="upload-status" id="uploadStatus" aria-live="polite"></span>
+		<button class="button-dark upload-submit" id="uploadSubmit" type="submit">Upload documents</button>
+		<div class="upload-progress" id="uploadProgress" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><span id="uploadProgressValue"></span></div>
+	</form>
+</section>
+<section class="panel library-panel" id="documentLibrary" data-status-url="{{ url_for('documents.api_status') }}"><div class="panel-heading"><div><div class="panel-kicker">LIBRARY</div><h2>{{ documents|length }} {{ 'document' if documents|length == 1 else 'documents' }}</h2></div><div class="search-field"><i class="bi bi-search"></i><input id="documentFilter" type="search" placeholder="Filter documents" aria-label="Filter documents"></div></div>
+{% if documents %}<div class="table-scroll"><table class="document-table"><thead><tr><th>NAME</th><th>PROCESSING</th><th>SIZE</th><th>ADDED</th><th></th></tr></thead><tbody id="documentRows">{% for document in documents %}<tr data-document-row data-document-id="{{ document.id }}" data-status="{{ document.status }}" data-name="{{ document.original_name|lower }}"><td><a class="doc-name" href="{{ url_for('documents.detail', document_id=document.id) }}"><span class="file-icon file-{{ document.extension }}"><i class="bi {{ 'bi-file-earmark-pdf' if document.extension == 'pdf' else ('bi-file-earmark-image' if document.extension in ['png','jpg','jpeg','tif','tiff','webp'] else 'bi-file-earmark-text') }}"></i></span><span>{{ document.original_name }}<small>{{ document.extension|upper }}</small></span></a></td><td><small class="upload-complete">Upload complete · 100%</small><span class="status-pill status-{{ document.status }}" data-status-label><i class="status-dot status-{{ document.status }}"></i>{{ document.processing_stage|replace('_', ' ')|title }}</span><div class="processing-progress" role="progressbar" aria-label="{{ document.original_name }} processing progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ document.progress }}" data-processing-progress><span style="width: {{ document.progress }}%"></span></div><small data-processing-error class="table-error">{{ document.error_message or '' }}</small><form method="post" action="{{ url_for('documents.retry', document_id=document.id) }}" class="inline-form retry-processing" data-retry-form {% if document.status != 'failed' %}hidden{% endif %}><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button-outline" type="submit">Retry processing</button></form></td><td>{{ (document.size_bytes / 1048576)|round(2) }} MB</td><td>{{ document.created_at.strftime('%b %d, %Y') }}</td><td class="table-actions"><a class="icon-button" href="{{ url_for('documents.detail', document_id=document.id) }}" aria-label="View {{ document.original_name }}"><i class="bi bi-arrow-up-right"></i></a><form method="post" action="{{ url_for('documents.delete', document_id=document.id) }}" class="inline-form" data-confirm="Delete {{ document.original_name }}? This also removes its search index."><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="icon-button icon-danger" type="submit" aria-label="Delete {{ document.original_name }}"><i class="bi bi-trash3"></i></button></form></td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="empty-state"><span class="empty-icon"><i class="bi bi-file-earmark-arrow-up"></i></span><h3>No documents in your library</h3><p>Upload a PDF, spreadsheet, or image to get started.</p><a class="button-dark" href="#upload">Add your first document <i class="bi bi-arrow-up-right"></i></a></div>{% endif %}</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/documents.js') }}"></script>{% endblock %}

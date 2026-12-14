@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block title %}Sign in · Infera{% endblock %}
+{% block content %}
+<section class="auth-layout"><div class="auth-aside"><span class="eyebrow"><span class="eyebrow-mark"></span> INFERA / WORKSPACE</span><h1>Your documents<br>have <em>answers.</em></h1><p>Pick up where your thinking left off.</p><div class="auth-aside-mark">in<span>.</span></div></div><div class="auth-form-wrap"><form class="auth-form" method="post" novalidate>{{ form.hidden_tag() }}<div class="form-kicker">WELCOME BACK</div><h2>Sign in</h2><p class="muted-copy">Access your private knowledge workspace.</p>
+  {% for field in [form.email, form.password] %}<div class="field-group"><label for="{{ field.id }}">{{ field.label.text }}</label>{{ field(class_='form-control' + (' is-invalid' if field.errors else ''), autocomplete='email' if field.name == 'email' else 'current-password') }}{% for error in field.errors %}<div class="invalid-feedback">{{ error }}</div>{% endfor %}</div>{% endfor %}
+  <button class="button-dark auth-submit" type="submit">Sign in <i class="bi bi-arrow-right"></i></button><p class="auth-switch">New to Infera? <a href="{{ url_for('auth.register') }}">Create an account</a></p></form></div></section>
+{% endblock %}

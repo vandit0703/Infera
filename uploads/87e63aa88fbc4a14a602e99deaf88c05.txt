@@ -1,0 +1,167 @@
+4 stakeholders monnile numer login,
+consumer,
+retailer,document, shop license or gst numner, vsisting card
+salesman,documnet, gst nummber r shoplicense of disticbuot
+wholeseller,documnet, gst nuner same for distributor
+
+search pincode,city, consumer
+
+reatiler wholeseller search
+
+salesman retailer ok 
+
+party llist, order, reatiler
+
+PO create process reject 3 hgnearte order 4 
+
+## 📌 Project Title:
+
+Multi-Role Distribution & Ordering Mobile Application
+
+---
+
+## 🧾 Overview:
+
+This project involves developing a mobile application for managing product ordering and distribution between consumers, retailers, wholesalers, and salesmen.
+
+The system will streamline the complete order flow, approval process, and communication between all stakeholders in a structured and efficient manner.
+
+---
+
+## 👥 User Roles:
+
+1. Consumer
+2. Retailer
+3. Salesman
+4. Wholesaler (Distributor)
+5. Admin
+
+---
+
+## ⚙️ Key Features:
+
+### 👤 Consumer:
+
+* Search products by city and pincode
+* View product listings
+* Place orders to retailers
+* Track order status
+
+---
+
+### 🏪 Retailer:
+
+* Dashboard access
+* Receive consumer orders
+* Maintain party list (customers)
+* Search wholesalers
+* Create Purchase Orders (PO)
+* View order history
+
+---
+
+### 🧑‍💼 Salesman:
+
+* View assigned retailers
+* Show product catalog
+* Create orders on behalf of retailers
+* Send orders to wholesaler
+
+---
+
+### 🏬 Wholesaler:
+
+* Manage product inventory
+* Receive orders from retailers and salesmen
+* Accept / Reject Purchase Orders
+* Update order status (pending, accepted, rejected, dispatched)
+
+---
+
+### 🛠️ Admin Panel:
+
+* Approve / Reject user registrations
+* Document verification:
+
+  * GST Number
+  * Shop License
+  * Visiting Card
+* Manage users and orders
+
+---
+
+## 🔄 Order Workflow:
+
+* Consumer → Retailer
+* Retailer → Wholesaler (PO system)
+* Salesman → Retailer → Wholesaler
+
+---
+
+## 📱 Platform:
+
+* Android Application (Play Store)
+* iOS Application (App Store)
+
+---
+
+## 🔐 Authentication:
+
+* Mobile number and password login
+* Role-based access control
+
+---
+
+## 💰 Project Cost:
+
+Total Development Cost: **₹1,80,000 – ₹2,00,000**
+
+(Final cost depends on minor feature adjustments)
+
+---
+
+## 🔁 Maintenance (AMC):
+
+* Annual Maintenance Cost: **₹20,000 per year**
+
+Includes:
+
+* Bug fixes
+* Minor updates
+* Technical support
+
+---
+
+## ❌ Exclusions (Not Included):
+
+* Payment gateway integration
+* SMS / WhatsApp integration
+* Advanced analytics & reports
+* Inventory automation
+* Major feature additions
+
+(These can be added separately at additional cost)
+
+---
+
+## ⏳ Timeline:
+
+* Estimated Delivery: **6–8 weeks**
+
+---
+
+## 📌 Terms:
+
+* 30% advance payment
+* 40% during development
+* 30% before final delivery
+
+---
+
+## 🚀 Conclusion:
+
+This application will provide a complete digital solution for managing orders, improving communication, and scaling your business operations efficiently.
+
+We look forward to working with you on this project.
+
+---
