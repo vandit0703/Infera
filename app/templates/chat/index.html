@@ -50,10 +50,7 @@
 					<span class="message-avatar">{{ 'You' if message.role == 'user' else 'in' }}</span>
 					<div class="message-body">
 						<div class="message-meta">{{ 'YOU' if message.role == 'user' else 'INFERA' }} <time datetime="{{ created_at }}" data-local-time>{{ message.created_at.strftime('%H:%M') }}</time></div>
-						<p>{% for segment in segments %}{% if segment.url %}<a class="inline-citation" href="{{ segment.url }}">{{ segment.text }}</a>{% else %}{{ segment.text }}{% endif %}{% endfor %}</p>
-						{% if sources %}<div class="source-list"><div class="source-heading"><i class="bi bi-link-45deg"></i> SOURCES</div>
-							{% for source in sources %}<a class="source-card" href="{{ source.url or '#' }}"><span class="source-card-title"><i class="bi bi-file-earmark-text"></i>{{ source.document_name }}{% if source.page_number %}, page {{ source.page_number }}{% elif source.sheet_name or source.source_ref %}, {{ source.sheet_name or source.source_ref }}{% endif %}</span><span class="source-card-excerpt">{{ source.excerpt }}</span>{% if source.relevance_score is defined %}<span class="source-card-score">Relevance {{ (source.relevance_score * 100)|round|int }}%</span>{% endif %}</a>{% endfor %}
-						</div>{% endif %}
+						<p>{% for segment in segments %}{% if not segment.citation %}{{ segment.text }}{% endif %}{% endfor %}</p>
 					</div>
 				</article>
 				{% endfor %}
@@ -62,7 +59,7 @@
 				<span class="welcome-mark"><i class="bi bi-stars"></i></span>
 				<div class="panel-kicker">A GOOD PLACE TO BEGIN</div>
 				<h2>What would you like to understand?</h2>
-				<p>Answers are drawn from documents in your selected space, with source excerpts attached.</p>
+				<p>Answers are grounded in documents from your selected space.</p>
 				<div class="suggestion-row">
 					<button type="button" data-suggestion="Summarize the key ideas">Summarize the key ideas</button>
 					<button type="button" data-suggestion="Compare these documents">Compare these documents</button>
@@ -75,7 +72,7 @@
 			<label class="visually-hidden" for="questionInput">Ask a question</label>
 			<textarea id="questionInput" name="question" rows="2" maxlength="{{ config.MAX_CHAT_QUESTION_LENGTH }}" placeholder="Ask a question about this space..." {% if not spaces %}disabled{% endif %}></textarea>
 			<div class="composer-footer">
-				<span><i class="bi bi-shield-check"></i> Answers cite only retrieved sources</span>
+				<span><i class="bi bi-shield-check"></i> Answers are grounded in retrieved documents</span>
 				<span id="chatStatus" role="status" aria-live="polite"></span>
 				<button class="button-dark" id="sendQuestion" type="submit" {% if not spaces %}disabled{% endif %}>Ask <i class="bi bi-arrow-up"></i></button>
 			</div>
@@ -83,4 +80,4 @@
 	</section>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='js/chat.js', v='phase3-chat-recovery-1') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/chat.js', v='chat-answer-only-1') }}"></script>{% endblock %}

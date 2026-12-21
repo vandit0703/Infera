@@ -74,6 +74,21 @@ def test_chat_json_mutations_require_csrf_header(client, app):
     assert response.status_code == 201
 
 
+def test_chat_message_rejects_mismatched_selected_space(client, app):
+    owner_id = _login(client, app, "space-mismatch@example.com")
+    space_id = _space(app, owner_id, name="First")
+    other_space_id = _space(app, owner_id, name="Second")
+    conversation_id = client.post("/chat/api/conversations", json={"knowledge_space_id": space_id}).json["id"]
+
+    response = client.post(
+        f"/chat/api/conversations/{conversation_id}/messages",
+        json={"question": "Which space?", "knowledge_space_id": other_space_id},
+    )
+
+    assert response.status_code == 409
+    assert "does not match" in response.json["error"]
+
+
 def test_conversation_creation_rejects_foreign_or_missing_space(client, app):
     owner_id = _login(client, app, "space-owner@example.com")
     space_id = _space(app, owner_id)
@@ -128,8 +143,13 @@ def test_chat_saves_messages_and_normalized_citations(client, app, monkeypatch):
     assert assistant["sources"][0]["excerpt"] == "Annual review is required."
     rendered = client.get(f"/chat/?conversation={conversation_id}")
     assert rendered.status_code == 200
-    assert f'href="/documents/{document_id}#chunk-{chunk_id}"'.encode() in rendered.data
-    assert b'class="inline-citation" href=' in rendered.data
+    assert b'SOURCES' not in rendered.data
+    assert b'Annual review is required.' not in rendered.data
+    assert b'Relevance' not in rendered.data
+    assert b'policy.pdf' not in rendered.data
+    assert f'href="/documents/{document_id}#chunk-{chunk_id}"'.encode() not in rendered.data
+    assert b'class="inline-citation" href=' not in rendered.data
+    assert b'Annual review is required . Unsupported .' in rendered.data
     with app.app_context():
         assert Message.query.filter_by(conversation_id=conversation_id).count() == 2
         saved_source = MessageSource.query.one()
@@ -180,7 +200,7 @@ def test_chat_sse_streams_stages_and_deltas_then_persists_citations(client, app,
     body = response.get_data(as_text=True)
     assert response.mimetype == "text/event-stream"
     assert "event: stage" in body and "Searching your documents" in body
-    assert 'event: delta\ndata: {"text": "The release is "}' in body
+    assert 'event: token\ndata: {"text": "The release is "}' in body
     assert "event: complete" in body
     assert f"/documents/{document_id}#chunk-{chunk_id}" in body
     with app.app_context():
@@ -245,6 +265,69 @@ def test_chat_retry_reuses_persisted_question_without_duplicating_it(client, app
         assert Message.query.filter_by(conversation_id=conversation_id, role="assistant").count() == 1
 
 
+def test_chat_stream_retry_reuses_question_without_duplicate_messages(client, app, monkeypatch):
+    from app.services.llm_service import LLMError
+
+    owner_id = _login(client, app, "stream-retry@example.com")
+    space_id = _space(app, owner_id)
+    with app.app_context():
+        space = db.session.get(KnowledgeSpace, space_id)
+        document = Document(owner_id=owner_id, original_name="retry.txt", stored_name="retry.txt", extension="txt", size_bytes=4, status="completed")
+        db.session.add(document)
+        db.session.flush()
+        chunk = DocumentChunk(document_id=document.id, owner_id=owner_id, content="Retry evidence.", chunk_index=0)
+        db.session.add(chunk)
+        db.session.flush()
+        space.documents.append(document)
+        db.session.commit()
+        document_id, chunk_id = document.id, chunk.id
+
+    conversation_id = client.post("/chat/api/conversations", json={"knowledge_space_id": space_id}).json["id"]
+    endpoint = f"/chat/api/conversations/{conversation_id}/messages"
+    calls = {"count": 0}
+
+    monkeypatch.setattr("app.routes.chat.retrieve", lambda *args: [{
+        "document_id": document_id,
+        "chunk_id": chunk_id,
+        "document_name": "retry.txt",
+        "content": "Retry evidence.",
+        "page_number": None,
+        "source_ref": None,
+        "relevance_score": 1.0,
+    }])
+
+    class Provider:
+        def generate_stream(self, prompt, question):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                yield "Partial "
+                raise LLMError("Temporary provider failure", 502)
+            yield "Completed answer"
+
+    monkeypatch.setattr("app.routes.chat.get_provider", Provider)
+    first = client.post(
+        endpoint,
+        json={"question": "Retry streamed answer"},
+        headers={"Accept": "text/event-stream"},
+    )
+    assert "event: error" in first.get_data(as_text=True)
+    user_message_id = first.json if first.is_json else None
+    with app.app_context():
+        user_message = Message.query.filter_by(conversation_id=conversation_id, role="user").one()
+        user_message_id = user_message.id
+
+    retry = client.post(
+        endpoint,
+        json={"question": "Retry streamed answer", "retry_user_message_id": user_message_id},
+        headers={"Accept": "text/event-stream"},
+    )
+    assert "event: complete" in retry.get_data(as_text=True)
+    with app.app_context():
+        assert Message.query.filter_by(conversation_id=conversation_id, role="user").count() == 1
+        assert Message.query.filter_by(conversation_id=conversation_id, role="assistant").count() == 1
+        assert Message.query.filter_by(conversation_id=conversation_id, role="assistant").one().content == "Completed answer"
+
+
 def test_chat_validates_question_and_saves_empty_space_fallback(client, app):
     owner_id = _login(client, app, "empty-space@example.com")
     space_id = _space(app, owner_id)
@@ -261,17 +344,16 @@ def test_chat_validates_question_and_saves_empty_space_fallback(client, app):
     assert response.json["assistant_message"]["sources"] == []
 
 
-def test_missing_grok_key_returns_safe_error_and_preserves_question(client, app, monkeypatch):
+def test_missing_groq_key_returns_safe_error_and_preserves_question(client, app, monkeypatch):
     owner_id = _login(client, app, "missing-key@example.com")
     space_id = _space(app, owner_id)
     conversation_id = client.post("/chat/api/conversations", json={"knowledge_space_id": space_id}).json["id"]
-    app.config["GROK_API"] = ""
-    app.config["GROK_API_KEY"] = ""
-    monkeypatch.setattr("app.routes.chat.answer_question", lambda *args: __import__("app.services.llm_service", fromlist=["GrokProvider"]).GrokProvider().generate("context", "question"))
+    app.config["GROQ_API_KEY"] = ""
+    monkeypatch.setattr("app.routes.chat.answer_question", lambda *args: __import__("app.services.llm_service", fromlist=["GroqProvider"]).GroqProvider().generate("context", "question"))
 
     response = client.post(f"/chat/api/conversations/{conversation_id}/messages", json={"question": "Preserve this question"})
     assert response.status_code == 503
-    assert "GROK_API" in response.json["error"]
+    assert "GROQ_API_KEY" in response.json["error"]
     assert response.json["user_message"]["content"] == "Preserve this question"
     with app.app_context():
         assert Message.query.filter_by(conversation_id=conversation_id, role="user").count() == 1

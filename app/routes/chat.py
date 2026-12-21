@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.extensions import db
 from app.models import Conversation, Document, DocumentChunk, KnowledgeSpace, Message, MessageSource
-from app.services.llm_service import LLMError
+from app.services.llm_service import LLMError, supports_history
 from app.services.rag_service import answer_question, build_grounded_context
 from app.services.retrieval_service import retrieve
 from app.services.llm_service import get_provider
@@ -16,11 +16,19 @@ from app.services.llm_service import get_provider
 chat_bp = Blueprint("chat", __name__, url_prefix="/chat")
 
 
-def _owned_conversation(conversation_id):
-    conversation = Conversation.query.filter_by(id=conversation_id, owner_id=current_user.id).first()
+def _owned_conversation(conversation_id, owner_id=None):
+    if owner_id is None:
+        owner_id = current_user.id
+
+    conversation = Conversation.query.filter_by(
+        id=conversation_id,
+        owner_id=owner_id
+    ).first()
+
     if conversation is None:
         from flask import abort
         abort(404)
+
     return conversation
 
 
@@ -97,6 +105,7 @@ def _serialize_message(message):
 
 
 def _citation_segments(content, sources):
+    content = re.sub(r"(?im)^\s*source\s*:\s*.*(?:\n|$)", "", content)
     labels = {source.get("citation_label"): source.get("url") for source in sources if source.get("url")}
     segments = []
     cursor = 0
@@ -104,7 +113,7 @@ def _citation_segments(content, sources):
         if match.start() > cursor:
             segments.append({"text": content[cursor:match.start()], "url": None})
         label = match.group(1)
-        segments.append({"text": match.group(0), "url": labels.get(label)})
+        segments.append({"text": match.group(0), "url": labels.get(label), "citation": True})
         cursor = match.end()
     if cursor < len(content):
         segments.append({"text": content[cursor:], "url": None})
@@ -162,13 +171,36 @@ def _get_or_create_user_message(conversation, question, retry_user_message_id=No
     return user_message
 
 
-def _persist_assistant_answer(conversation, answer, sources):
+def _conversation_history(conversation, exclude_message_id=None):
+    budget = max(0, current_app.config.get("LLM_HISTORY_CHAR_BUDGET", 4000))
+    history = []
+    for message in reversed(conversation.messages):
+        if budget <= 0:
+            break
+        if message.id == exclude_message_id or message.role not in {"user", "assistant"}:
+            continue
+        content = (message.content or "").strip()
+        if not content:
+            continue
+        if len(content) > budget:
+            content = content[-budget:].strip()
+        if not content:
+            break
+        history.append({"role": message.role, "content": content})
+        budget -= len(content)
+        if budget <= 0:
+            break
+    history.reverse()
+    return history
+
+
+def _persist_assistant_answer(conversation, answer, sources, owner_id):
     assistant_message = Message(conversation_id=conversation.id, role="assistant", content=answer, sources_json="[]")
     db.session.add(assistant_message)
     db.session.flush()
     allowed_document_ids = {
         document.id for document in conversation.knowledge_space.documents
-        if document.owner_id == current_user.id
+        if document.owner_id == owner_id
     }
     persisted_sources = []
     for source in sources:
@@ -184,8 +216,8 @@ def _persist_assistant_answer(conversation, answer, sources):
             .filter(
                 DocumentChunk.id == chunk_id,
                 DocumentChunk.document_id == document_id,
-                DocumentChunk.owner_id == current_user.id,
-                Document.owner_id == current_user.id,
+                DocumentChunk.owner_id == owner_id,
+                Document.owner_id == owner_id,
                 Document.status == "completed",
             )
             .first()
@@ -234,85 +266,242 @@ def _persist_assistant_answer(conversation, answer, sources):
 
 
 def _answer_and_save(conversation, question, retry_user_message_id=None):
-    user_message = _get_or_create_user_message(conversation, question, retry_user_message_id)
+    owner_id = current_user.id
 
-    if conversation.knowledge_space is None or conversation.knowledge_space.owner_id != current_user.id:
-        raise LLMError("This conversation's knowledge space is no longer available.", status_code=409)
-    answer, sources = answer_question(question, current_user.id, conversation.knowledge_space)
-    assistant_message = _persist_assistant_answer(conversation, answer, sources)
+    user_message = _get_or_create_user_message(
+        conversation,
+        question,
+        retry_user_message_id
+    )
+
+    if conversation.knowledge_space is None or conversation.knowledge_space.owner_id != owner_id:
+        raise LLMError(
+            "This conversation's knowledge space is no longer available.",
+            status_code=409
+        )
+
+    history = _conversation_history(conversation, user_message.id)
+    if supports_history(answer_question):
+        answer, sources = answer_question(
+            question,
+            owner_id,
+            conversation.knowledge_space,
+            history=history,
+        )
+    else:
+        answer, sources = answer_question(
+            question,
+            owner_id,
+            conversation.knowledge_space,
+        )
+
+    assistant_message = _persist_assistant_answer(
+        conversation,
+        answer,
+        sources,
+        owner_id
+    )
+
     return user_message, assistant_message
 
 
 def _sse(event, payload):
-    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
 
 
-def _stream_chat_response(conversation_id, question, user_message):
+def _stream_chat_response(conversation_id, question, user_id, user_message_id):
     @stream_with_context
+    
     def generate():
         try:
-            conversation = _owned_conversation(conversation_id)
-            yield _sse("accepted", {"user_message": _serialize_message(user_message)})
-            yield _sse("stage", {"stage": "Understanding your question"})
+            conversation = _owned_conversation(
+                conversation_id,
+                owner_id=user_id
+            )
+
+            saved_user = db.session.get(Message, user_message_id)
+
+            if saved_user is None:
+                yield _sse("error", {"error": "User message not found."})
+                return
+
+            yield _sse("accepted", {
+                "user_message": _serialize_message(saved_user)
+            })
+
+            yield _sse("stage", {
+                "stage": "Understanding your question"
+            })
+
             space = conversation.knowledge_space
-            if space is None or space.owner_id != current_user.id:
-                raise LLMError("This conversation's knowledge space is no longer available.", 409)
-            completed = [document for document in space.documents if document.owner_id == current_user.id and document.status == "completed"]
+
+            if space is None or space.owner_id != user_id:
+                raise LLMError(
+                    "This conversation's knowledge space is no longer available.",
+                    409
+                )
+
+            completed = [
+                document for document in space.documents
+                if document.owner_id == user_id
+                and document.status == "completed"
+            ]
+
             if not completed:
-                active = any(document.owner_id == current_user.id and document.status in {"queued", "processing", "extracting", "ocr_processing", "chunking", "generating_embeddings", "indexing"} for document in space.documents)
-                answer = "Documents in this knowledge space are still being processed and are not ready to search yet." if active else "There are no indexed documents in this knowledge space yet."
+                active = any(
+                    document.owner_id == user_id
+                    and document.status in {
+                        "queued", "processing", "extracting",
+                        "ocr_processing", "chunking",
+                        "generating_embeddings", "indexing"
+                    }
+                    for document in space.documents
+                )
+
+                answer = (
+                    "Documents in this knowledge space are still being processed and are not ready to search yet."
+                    if active
+                    else "There are no indexed documents in this knowledge space yet."
+                )
                 sources = []
+
             else:
-                yield _sse("stage", {"stage": "Searching your documents"})
-                sources = retrieve(question, current_user.id, space)
-                yield _sse("stage", {"stage": "Finding relevant information"})
+                yield _sse("stage", {
+                    "stage": "Searching your documents"
+                })
+
+                sources = retrieve(question, user_id, space)
+
+                yield _sse("stage", {
+                    "stage": "Finding relevant information"
+                })
+
                 if not sources:
                     answer = "I could not find an answer in the uploaded documents."
                     sources = []
+
                 else:
-                    yield _sse("stage", {"stage": "Preparing document context"})
-                    prompt, sources = build_grounded_context(sources, current_app.config.get("RAG_CONTEXT_CHAR_BUDGET", 12000))
+                    yield _sse("stage", {
+                        "stage": "Preparing document context"
+                    })
+
+                    prompt, sources = build_grounded_context(
+                        sources,
+                        current_app.config.get(
+                            "RAG_CONTEXT_CHAR_BUDGET", 12000
+                        )
+                    )
+
                     if not sources:
                         answer = "I could not find an answer in the uploaded documents."
+
                     else:
-                        yield _sse("stage", {"stage": "Generating your answer with Grok"})
+                        yield _sse("stage", {
+                            "stage": "Generating your answer with Groq"
+                        })
+
                         provider = get_provider()
                         pieces = []
+                        history = _conversation_history(
+                            conversation,
+                            saved_user.id,
+                        )
+
                         if hasattr(provider, "generate_stream"):
-                            deltas = provider.generate_stream(prompt, question)
+                            if supports_history(provider.generate_stream):
+                                deltas = provider.generate_stream(
+                                    prompt,
+                                    question,
+                                    history=history,
+                                )
+                            else:
+                                deltas = provider.generate_stream(prompt, question)
+                        elif supports_history(provider.generate):
+                            deltas = [provider.generate(prompt, question, history=history)]
                         else:
                             deltas = [provider.generate(prompt, question)]
+
                         for delta in deltas:
                             pieces.append(delta)
-                            yield _sse("delta", {"text": delta})
+                            yield _sse("token", {"text": delta})
+
                         answer = "".join(pieces).strip()
+
                         if not answer:
-                            raise LLMError("Grok returned an empty response.", 502)
-            yield _sse("stage", {"stage": "Preparing source citations"})
-            assistant_message = _persist_assistant_answer(conversation, answer, sources)
-            saved_user = db.session.get(Message, user_message.id)
+                            raise LLMError(
+                                "Groq returned an empty response.", 502
+                            )
+
+            yield _sse("stage", {
+                "stage": "Preparing source citations"
+            })
+
+            assistant_message = _persist_assistant_answer(
+                conversation,
+                answer,
+                sources,
+                user_id
+            )
+
+            saved_user = db.session.get(Message, user_message_id)
+
             yield _sse("complete", {
-                "conversation": _serialize_conversation(conversation, include_messages=False),
+                "conversation": _serialize_conversation(
+                    conversation,
+                    include_messages=False
+                ),
                 "user_message": _serialize_message(saved_user),
                 "assistant_message": _serialize_message(assistant_message),
             })
-            yield _sse("stage", {"stage": "Answer completed"})
+
+            yield _sse("stage", {
+                "stage": "Answer completed"
+            })
+
         except LLMError as error:
             db.session.rollback()
-            saved_user = db.session.get(Message, user_message.id)
-            yield _sse("error", {"error": str(error), "user_message": _serialize_message(saved_user) if saved_user else None})
+
+            current_app.logger.exception(
+                "Streaming chat generation failed for conversation %s",
+                conversation_id
+            )
+
+            saved_user = db.session.get(Message, user_message_id)
+
+            yield _sse("error", {
+                "error": str(error),
+                "user_message": (
+                    _serialize_message(saved_user) if saved_user else None
+                )
+            })
+
         except SQLAlchemyError:
             db.session.rollback()
-            current_app.logger.warning("Streaming chat database operation failed for conversation %s", conversation_id)
-            saved_user = db.session.get(Message, user_message.id)
-            yield _sse("error", {"error": "Your answer could not be saved. Retry this question.", "user_message": _serialize_message(saved_user) if saved_user else None})
-        except Exception as error:
-            db.session.rollback()
-            current_app.logger.warning("Streaming chat failed for conversation %s: %s", conversation_id, type(error).__name__)
-            saved_user = db.session.get(Message, user_message.id)
-            yield _sse("error", {"error": "The answer could not be generated. Please retry.", "user_message": _serialize_message(saved_user) if saved_user else None})
 
-    return Response(generate(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+            current_app.logger.exception(
+                "Streaming chat database operation failed for conversation %s",
+                conversation_id
+            )
+
+            yield _sse("error", {
+                "error": "Your answer could not be saved. Please retry this question.",
+                "user_message": None
+            })
+
+        except Exception:
+            db.session.rollback()
+
+            current_app.logger.exception(
+                "Streaming chat failed for conversation %s",
+                conversation_id
+            )
+
+            yield _sse("error", {
+                "error": "The answer could not be generated. Please retry.",
+                "user_message": None
+            })
+
+    return Response(generate(), content_type="text/event-stream; charset=utf-8", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @chat_bp.get("/")
@@ -408,6 +597,16 @@ def api_send_message(conversation_id):
     maximum = current_app.config.get("MAX_CHAT_QUESTION_LENGTH", 4000)
     if not isinstance(question, str) or not question.strip():
         return _json_error("Enter a question before sending.", 400)
+    raw_space_id = payload.get("knowledge_space_id")
+    if raw_space_id is not None:
+        if isinstance(raw_space_id, bool):
+            return _json_error("The selected knowledge space is invalid.", 400)
+        try:
+            selected_space_id = int(raw_space_id)
+        except (TypeError, ValueError):
+            return _json_error("The selected knowledge space is invalid.", 400)
+        if selected_space_id != conversation.knowledge_space_id:
+            return _json_error("The selected knowledge space does not match this conversation.", 409)
     question = question.strip()
     if len(question) > maximum:
         return _json_error(f"Questions must be {maximum} characters or fewer.", 413)
@@ -415,13 +614,34 @@ def api_send_message(conversation_id):
     if retry_id is not None:
         if isinstance(retry_id, bool) or not isinstance(retry_id, int):
             return _json_error("The message to retry is invalid.", 400)
+    
     if "text/event-stream" in request.headers.get("Accept", ""):
         try:
-            user_message = _get_or_create_user_message(conversation, question, retry_id)
+            # Capture primitive IDs before starting the stream
+            user_id = current_user.id
+            conversation_id_value = conversation.id
+
+            user_message = _get_or_create_user_message(
+                conversation,
+                question,
+                retry_id
+            )
+            user_message_id = user_message.id
+
         except LLMError as error:
             persisted = db.session.get(Message, retry_id) if retry_id else None
-            return jsonify({"error": str(error), "user_message": _serialize_message(persisted) if persisted else None}), error.status_code
-        return _stream_chat_response(conversation.id, question, user_message)
+            return jsonify({
+                "error": str(error),
+                "user_message": _serialize_message(persisted) if persisted else None
+            }), error.status_code
+
+        return _stream_chat_response(
+            conversation_id_value,
+            question,
+            user_id,
+            user_message_id
+        )
+
     try:
         _user_message, assistant_message = _answer_and_save(conversation, question, retry_id)
     except LLMError as error:

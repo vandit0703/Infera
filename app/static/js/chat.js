@@ -39,11 +39,13 @@
   }
 
   function showError(message) {
+    if (!errorBox) return;
     errorBox.textContent = message;
     errorBox.hidden = !message;
   }
 
   function showRetryError(message, retry) {
+    if (!errorBox) return;
     errorBox.replaceChildren(document.createTextNode(message + ' '));
     const button = document.createElement('button');
     button.type = 'button';
@@ -74,7 +76,7 @@
     }
     if (!response.body) throw new Error('Streaming is unavailable in this browser. Please retry.');
     const reader = response.body.getReader();
-    const decoder = new TextDecoder();
+    const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let activeEvent = 'message';
     let dataLines = [];
@@ -92,9 +94,9 @@
       } else if (activeEvent === 'stage') {
         if (typeof payload.stage !== 'string') throw new Error('The answer stream returned an invalid processing stage.');
         handlers.stage?.(payload.stage);
-      } else if (activeEvent === 'delta') {
+      } else if (activeEvent === 'token') {
         if (typeof payload.text !== 'string') throw new Error('The answer stream returned an invalid text update.');
-        handlers.delta?.(payload.text);
+        handlers.token?.(payload.text);
       } else if (activeEvent === 'complete') {
         if (!payload.assistant_message || typeof payload.assistant_message.content !== 'string' || !payload.user_message || !payload.conversation) {
           throw new Error('The answer stream returned an incomplete response.');
@@ -194,38 +196,17 @@
     transcript.replaceChildren(welcome);
   }
 
-  function renderSources(sources) {
-    if (!sources?.length) return null;
-    const list = document.createElement('div');
-    list.className = 'source-list';
-    const heading = document.createElement('div');
-    heading.className = 'source-heading';
-    heading.textContent = 'SOURCES';
-    list.append(heading);
-    for (const source of sources) {
-      const card = document.createElement('a');
-      card.className = 'source-card';
-      card.href = source.url || '#';
-      const sourceTitle = document.createElement('span');
-      sourceTitle.className = 'source-card-title';
-      sourceTitle.textContent = `${source.document_name || 'Document'}${source.page_number ? `, page ${source.page_number}` : source.sheet_name ? `, ${source.sheet_name}` : ''}`;
-      const excerpt = document.createElement('span');
-      excerpt.className = 'source-card-excerpt';
-      excerpt.textContent = source.excerpt || '';
-      card.append(sourceTitle, excerpt);
-      if (Number.isFinite(Number(source.relevance_score))) {
-        const score = document.createElement('span');
-        score.className = 'source-card-score';
-        score.textContent = `Relevance ${Math.round(Math.max(0, Math.min(1, Number(source.relevance_score))) * 100)}%`;
-        card.append(score);
-      }
-      list.append(card);
-    }
-    return list;
+  function cleanAnswer(content) {
+    return String(content || '')
+      .replace(/\[\s*\d+(?:\s*,\s*\d+)*\s*\]/g, '')
+      .replace(/^\s*source\s*:\s*.*$/gim, '')
+      .replace(/[ \t]+(?=\n)/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
   }
 
-  function renderAnswer(content, sources) {
-    const sourceByLabel = new Map((sources || []).map((source, index) => [String(source.citation_label || index + 1), source]));
+  function renderAnswer(content) {
+    content = cleanAnswer(content);
     const root = document.createElement('div');
     root.className = 'answer-markdown';
     function inline(parent, text) {
@@ -233,13 +214,9 @@
       let cursor = 0;
       for (const match of text.matchAll(pattern)) {
         if (match.index > cursor) parent.append(document.createTextNode(text.slice(cursor, match.index)));
-        const source = match[2] ? sourceByLabel.get(match[2]) : null;
         let node;
-        if (match[2] && source?.url) {
-          node = document.createElement('a');
-          node.className = 'inline-citation';
-          node.href = source.url;
-          node.textContent = match[0];
+        if (match[2]) {
+          node = document.createTextNode('');
         } else if (match[3]) {
           node = document.createElement('strong'); node.textContent = match[3];
         } else if (match[4]) {
@@ -297,10 +274,8 @@
     timestamp.dateTime = message.created_at || new Date().toISOString();
     timestamp.textContent = formatTime(timestamp.dateTime);
     meta.append(label, timestamp);
-    const content = renderAnswer(message.content, message.sources);
+    const content = renderAnswer(message.content);
     body.append(meta, content);
-    const sources = renderSources(message.sources);
-    if (sources) body.append(sources);
     article.append(avatar, body);
     transcript.append(article);
     article.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -430,18 +405,21 @@
       typing.innerHTML = '<i></i><i></i><i></i>';
       pendingContent.append(typing);
       let streamedText = '';
-      const requestBody = { question };
+      const requestBody = {
+        question,
+        knowledge_space_id: Number(spacePicker.value),
+      };
       if (retry?.userMessageId) requestBody.retry_user_message_id = retry.userMessageId;
       const result = await streamRequest(`${apiBase}/${requestConversationId}/messages`, requestBody, {
         accepted: (message) => { if (message?.id) optimisticUserMessage.dataset.messageId = String(message.id); },
         stage: (value) => {
           if (currentConversationId === requestConversationId) status.textContent = `${value}...`;
         },
-        delta: (value) => {
+        token: (value) => {
           streamedText += value;
           if (!pending.isConnected || currentConversationId !== requestConversationId) return;
           if (typing.isConnected) typing.remove();
-          pendingContent.textContent = streamedText.replace(/\[\d+\]/g, '');
+          pendingContent.textContent = cleanAnswer(streamedText);
           pending.classList.remove('message-pending');
           pending.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         },

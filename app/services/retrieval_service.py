@@ -35,8 +35,10 @@ def retrieve(query, owner_id, knowledge_space):
     query_vector = None
     try:
         query_vector = embed_texts([query])
-    except Exception as error:
-        current_app.logger.warning("Query embedding failed: %s", type(error).__name__)
+    except Exception:
+        current_app.logger.exception(
+            "Query embedding failed. Falling back to BM25-only retrieval."
+        )
     vector_hits = {}
     if query_vector is not None:
         chunks_by_document = {}

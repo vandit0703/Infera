@@ -100,6 +100,18 @@ def test_embedding_service_uses_sentence_transformer_encode_contract(monkeypatch
     assert embedding_service.embed_texts([]) == []
 
 
+def test_embedding_service_rejects_invalid_model_output(monkeypatch):
+    from app.services import embedding_service
+
+    class Model:
+        def encode(self, texts, **kwargs):
+            return np.array([0.5, 0.5], dtype="float32")
+
+    monkeypatch.setattr(embedding_service, "_get_model", lambda: Model())
+    with pytest.raises(ValueError, match="invalid vector shape"):
+        embedding_service.embed_texts(["a chunk"])
+
+
 def test_process_document_reindexes_chunks_and_cleans_vectors_on_failure(app, monkeypatch):
     with app.app_context():
         owner = User(name="Pipeline owner", email="pipeline@example.com")

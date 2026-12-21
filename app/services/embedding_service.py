@@ -22,5 +22,14 @@ def _get_model():
 def embed_texts(texts):
     if not texts:
         return []
-    vectors = _get_model().encode(texts, normalize_embeddings=True, convert_to_numpy=True)
-    return vectors.astype("float32")
+
+    import numpy as np
+
+    vectors = np.asarray(
+        _get_model().encode(texts, normalize_embeddings=True, convert_to_numpy=True)
+    )
+    if vectors.ndim != 2 or vectors.shape[0] != len(texts) or vectors.shape[1] == 0:
+        raise ValueError("Embedding model returned an invalid vector shape")
+    if not np.isfinite(vectors).all():
+        raise ValueError("Embedding model returned non-finite values")
+    return vectors.astype("float32", copy=False)

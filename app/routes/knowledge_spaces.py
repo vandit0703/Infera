@@ -40,7 +40,10 @@ def detail(space_id):
     space = _owned_space(space_id)
     query = request.args.get("q", "").strip()[:500]
     results = retrieve(query, current_user.id, space) if query else []
-    documents = Document.query.filter_by(owner_id=current_user.id).order_by(Document.original_name).all()
+    documents = Document.query.filter_by(
+        owner_id=current_user.id,
+        status="completed",
+    ).order_by(Document.original_name).all()
     return render_template("knowledge_spaces/detail.html", space=space, documents=documents, query=query, results=results)
 
 
@@ -65,7 +68,11 @@ def edit(space_id):
 @login_required
 def add_document(space_id):
     space = _owned_space(space_id)
-    document = Document.query.filter_by(id=request.form.get("document_id", type=int), owner_id=current_user.id).first()
+    document = Document.query.filter_by(
+        id=request.form.get("document_id", type=int),
+        owner_id=current_user.id,
+        status="completed",
+    ).first()
     if document is None:
         abort(404)
     if document not in space.documents:

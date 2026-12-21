@@ -1,4 +1,4 @@
-from app.services.llm_service import get_provider
+from app.services.llm_service import get_provider, supports_history
 from app.services.retrieval_service import retrieve
 
 
@@ -35,7 +35,7 @@ def build_grounded_context(sources, character_budget=12000):
     return "\n\n".join(context_sections), selected_sources
 
 
-def answer_question(question, owner_id, knowledge_space):
+def answer_question(question, owner_id, knowledge_space, history=None):
     if knowledge_space is None or knowledge_space.owner_id != owner_id:
         return "This conversation's knowledge space is unavailable.", []
     completed_documents = [
@@ -57,5 +57,9 @@ def answer_question(question, owner_id, knowledge_space):
     )
     if not selected_sources:
         return "I could not find an answer in the uploaded documents.", []
-    answer = get_provider().generate(prompt, question)
+    provider = get_provider()
+    if supports_history(provider.generate):
+        answer = provider.generate(prompt, question, history=history)
+    else:
+        answer = provider.generate(prompt, question)
     return answer, selected_sources
